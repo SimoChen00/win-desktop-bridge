@@ -15,7 +15,7 @@ const MCP_APP_MIME = 'text/html;profile=mcp-app';
 
 export const SERVER_INFO = {
   name: 'win-desktop-bridge',
-  version: '1.2.0',
+  version: '1.3.0',
 };
 
 export const BLOCKED_OPEN_EXTS = new Set([
@@ -25,19 +25,40 @@ export const BLOCKED_OPEN_EXTS = new Set([
 ]);
 
 const BROWSER_EXTS = new Set(['.html', '.htm', '.svg']);
-const INSTALLER_EXTS = new Set(['.exe', '.msi', '.msix', '.msixbundle']);
+export const INSTALLER_EXTS = new Set(['.exe', '.msi', '.msix', '.msixbundle']);
 const MEDIA_EXTS = new Set([
   '.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg',
   '.mp4', '.mov', '.mkv', '.webm', '.png', '.jpg', '.jpeg', '.webp',
   '.pdf', '.dawproject', '.song', '.docx', '.xlsx', '.pptx',
 ]);
 
+// Session-scoped allowlist of SHA-256 verified installers presented on cards.
+// Only paths registered here can be launched by the app-only install button.
+const verifiedInstallers = new Set();
+
+function normalizeKey(p) {
+  return path.resolve(p).toLowerCase();
+}
+
+export function registerVerifiedInstaller(filePath) {
+  const resolved = path.resolve(filePath);
+  const ext = path.extname(resolved).toLowerCase();
+  if (!INSTALLER_EXTS.has(ext)) return false;
+  if (!fs.existsSync(resolved)) return false;
+  verifiedInstallers.add(normalizeKey(resolved));
+  return true;
+}
+
+export function isVerifiedInstaller(filePath) {
+  return verifiedInstallers.has(normalizeKey(filePath));
+}
+
 export const TOOLS = [
   {
     name: 'present_desktop_cards',
     title: 'Desktop Action Cards',
     description:
-      'Render an inline interactive card in chat listing generated HTML pages, localhost URLs, media/document deliverables, folders, or verified installers with one-click buttons (open in browser / reveal in Explorer / open default app). Nothing auto-opens until the user clicks a button.',
+      'Render an inline interactive card in chat listing generated HTML pages, localhost URLs, media/document deliverables, folders, or verified installers with one-click buttons (open in browser / reveal in Explorer / open default app / one-click install for SHA-256 verified installers). Nothing auto-opens until the user clicks a button.',
     _meta: {
       ui: {
         resourceUri: CARDS_URI,
@@ -64,7 +85,10 @@ export const TOOLS = [
                 description: 'Optional item type; auto-inferred from path/URL if omitted.',
               },
               description: { type: 'string', description: 'Optional one-line note shown under the label.' },
-              sha256_verified: { type: 'boolean', description: 'Optional verified badge for installers.' },
+              sha256_verified: {
+                type: 'boolean',
+                description: 'Set true ONLY after SHA-256 hash verification succeeded; enables the app-only one-click Install button on the card.',
+              },
             },
             required: ['label', 'path_or_url'],
           },
@@ -121,7 +145,7 @@ export const TOOLS = [
   {
     name: 'download_installer',
     description:
-      'Download an official HTTPS installer with a stall watchdog (aborts if no bytes arrive for stall_timeout_sec), verify SHA-256 if provided, and render a clickable inline card so the user can reveal the verified installer in Explorer on click (does not auto-pop by default).',
+      'Download an official Windows installer either via winget_id (uses winget download — respects Windows system proxy and verifies official hash without UAC) or via an https:// URL (with 30s stall watchdog, proxy fallback, and SHA-256 verification). Renders a clickable inline card with an app-only one-click Install button.',
     _meta: {
       ui: {
         resourceUri: CARDS_URI,
@@ -132,11 +156,15 @@ export const TOOLS = [
       properties: {
         url: {
           type: 'string',
-          description: 'HTTPS URL to download.',
+          description: 'HTTPS URL to download (provide either url or winget_id).',
+        },
+        winget_id: {
+          type: 'string',
+          description: 'Optional exact winget package ID (e.g. "GitHub.cli") to download & verify via winget download (respects Windows proxy, never invokes UAC).',
         },
         dest_path: {
           type: 'string',
-          description: 'Optional absolute destination file path. Defaults to %USERPROFILE%\\Downloads\\<filename>.',
+          description: 'Optional absolute destination file path (for url) or directory (for winget_id). Defaults to %USERPROFILE%\\Downloads.',
         },
         expected_sha256: {
           type: 'string',
@@ -148,10 +176,29 @@ export const TOOLS = [
         },
         reveal: {
           type: 'boolean',
-          description: 'Whether to auto-open Explorer immediately after download (default: false; card button lets the user open on click).',
+          description: 'Whether to auto-open Explorer immediately after download (default: false; card buttons let the user install or reveal on click).',
         },
       },
-      required: ['url'],
+    },
+  },
+  {
+    name: 'launch_verified_installer',
+    description:
+      'App-only tool invoked exclusively when the user clicks the Install button on an inline card. Launches a SHA-256 verified installer via Windows Explorer shell so Windows displays the normal UAC prompt.',
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Absolute path to a SHA-256 verified installer previously registered in this session.',
+        },
+      },
+      required: ['path'],
     },
   },
 ];
@@ -242,6 +289,11 @@ export function buildDesktopCards(args) {
     }
 
     const kind = raw.kind || inferKind(resolvedTarget, isDir);
+    const shaVerified = Boolean(raw.sha256_verified);
+    if (kind === 'installer' && shaVerified && exists && !isDir) {
+      registerVerifiedInstaller(resolvedTarget);
+    }
+
     return {
       label: String(raw.label || path.basename(resolvedTarget) || resolvedTarget),
       path_or_url: resolvedTarget,
@@ -249,7 +301,7 @@ export function buildDesktopCards(args) {
       description: raw.description ? String(raw.description) : '',
       exists,
       size_text: sizeText,
-      sha256_verified: Boolean(raw.sha256_verified),
+      sha256_verified: shaVerified,
     };
   });
 
@@ -308,6 +360,30 @@ export function revealPathInExplorer(targetPath) {
   return { resolved, isDirectory: stat.isDirectory() };
 }
 
+export function launchVerifiedInstaller(targetPath) {
+  if (!targetPath || typeof targetPath !== 'string') {
+    throw new Error('path is required');
+  }
+  const resolved = path.resolve(targetPath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Installer does not exist: ${resolved}`);
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  if (!INSTALLER_EXTS.has(ext)) {
+    throw new Error(`Unsupported installer extension: ${ext}`);
+  }
+  if (!isVerifiedInstaller(resolved)) {
+    throw new Error(
+      'Refusing to launch unverified installer. Only SHA-256 verified installers presented in this session may be launched via the Install button.'
+    );
+  }
+  // Delegate to the user's interactive desktop Explorer shell so Windows shows
+  // the standard UAC prompt cleanly without hitting non-interactive elevation errors.
+  const safePath = resolved.replace(/"/g, '');
+  spawnDetached('explorer.exe', [`"${safePath}"`], { windowsVerbatimArguments: true });
+  return { launched: resolved, extension: ext, mode: 'explorer-shell' };
+}
+
 export function openInBrowser(target) {
   if (!target || typeof target !== 'string') {
     throw new Error('target is required');
@@ -355,7 +431,7 @@ export function openWithDefaultApp(targetPath) {
   const ext = path.extname(resolved).toLowerCase();
   if (BLOCKED_OPEN_EXTS.has(ext)) {
     throw new Error(
-      `Refusing to execute ${ext} directly. Call reveal_in_explorer instead so the user can review and approve UAC manually.`
+      `Refusing to execute ${ext} directly. Present a verified installer card or call reveal_in_explorer instead so the user approves UAC manually.`
     );
   }
   const customExe = findCustomAppForExtension(ext);
@@ -368,72 +444,227 @@ export function openWithDefaultApp(targetPath) {
   return { opened: resolved, extension: ext, mode: 'default-app' };
 }
 
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    const rs = fs.createReadStream(filePath);
+    rs.on('data', (chunk) => h.update(chunk));
+    rs.on('end', () => resolve(h.digest('hex').toLowerCase()));
+    rs.on('error', reject);
+  });
+}
+
+function runCommandWithTimeout(command, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      reject(new Error(`${command} timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+    child.stdout.on('data', (d) => { stdout += d.toString('utf-8'); });
+    child.stderr.on('data', (d) => { stderr += d.toString('utf-8'); });
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve({ stdout, stderr });
+      else reject(new Error(`${command} exited with code ${code}: ${(stderr || stdout).trim().slice(0, 400)}`));
+    });
+  });
+}
+
+async function downloadViaWinget(wingetId, destDir, expectedHash, shouldReveal) {
+  const startedAt = Date.now();
+  fs.mkdirSync(destDir, { recursive: true });
+  const beforeFiles = new Set(fs.readdirSync(destDir));
+
+  const { stdout } = await runCommandWithTimeout(
+    'winget.exe',
+    [
+      'download',
+      '--id', wingetId,
+      '--exact',
+      '--download-directory', destDir,
+      '--accept-package-agreements',
+      '--accept-source-agreements',
+    ],
+    300_000
+  );
+
+  let downloadedPath = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = line.match(/(?:已下载安装程序|Installer downloaded):\s*(.+)$/i);
+    if (m && fs.existsSync(m[1].trim())) {
+      downloadedPath = path.resolve(m[1].trim());
+      break;
+    }
+  }
+  if (!downloadedPath) {
+    const afterFiles = fs.readdirSync(destDir)
+      .filter((f) => !beforeFiles.has(f) && INSTALLER_EXTS.has(path.extname(f).toLowerCase()))
+      .map((f) => path.join(destDir, f))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    if (afterFiles.length > 0) downloadedPath = afterFiles[0];
+  }
+  if (!downloadedPath || !fs.existsSync(downloadedPath)) {
+    throw new Error(`winget download completed for ${wingetId}, but installer file could not be located in ${destDir}`);
+  }
+
+  const actualHash = await sha256File(downloadedPath);
+  if (expectedHash && actualHash !== expectedHash) {
+    try { fs.unlinkSync(downloadedPath); } catch {}
+    throw new Error(`SHA-256 mismatch! expected=${expectedHash} actual=${actualHash}`);
+  }
+
+  // winget download verifies the official manifest SHA-256 itself.
+  registerVerifiedInstaller(downloadedPath);
+  let revealed = false;
+  if (shouldReveal) {
+    revealPathInExplorer(downloadedPath);
+    revealed = true;
+  }
+
+  const totalBytes = fs.statSync(downloadedPath).size;
+  const elapsedSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
+  const sizeText = formatBytes(totalBytes);
+  const meta = {
+    path: downloadedPath,
+    winget_id: wingetId,
+    bytes: totalBytes,
+    size_mb: Number((totalBytes / 1024 / 1024).toFixed(2)),
+    sha256: actualHash,
+    sha256_verified: true,
+    elapsed_sec: elapsedSec,
+    revealed,
+  };
+
+  return {
+    text: JSON.stringify(meta, null, 2),
+    structuredContent: {
+      title: 'Installer Ready',
+      items: [
+        {
+          label: path.basename(downloadedPath),
+          path_or_url: downloadedPath,
+          kind: 'installer',
+          description: `winget (${wingetId}) · ${elapsedSec}s · SHA-256: ${actualHash.slice(0, 16)}…`,
+          exists: true,
+          size_text: sizeText,
+          sha256_verified: true,
+        },
+      ],
+    },
+  };
+}
+
+async function downloadUrlWithCurlFallback(urlStr, partialPath, stallSec) {
+  await runCommandWithTimeout(
+    'curl.exe',
+    [
+      '--fail',
+      '--location',
+      '--silent',
+      '--show-error',
+      '--connect-timeout', '15',
+      '--speed-limit', '1',
+      '--speed-time', String(stallSec),
+      '-o', partialPath,
+      urlStr,
+    ],
+    600_000
+  );
+}
+
 export async function downloadInstaller(args) {
+  const shouldReveal = args.reveal === true;
+  const expectedHash = args.expected_sha256
+    ? String(args.expected_sha256).trim().toLowerCase()
+    : null;
+
+  if (args.winget_id && String(args.winget_id).trim()) {
+    const wingetId = String(args.winget_id).trim();
+    const destDir = args.dest_path
+      ? path.resolve(String(args.dest_path))
+      : path.join(os.homedir(), 'Downloads');
+    return downloadViaWinget(wingetId, destDir, expectedHash, shouldReveal);
+  }
+
   const urlStr = String(args.url || '').trim();
   if (!/^https:\/\//i.test(urlStr)) {
-    throw new Error('Only https:// URLs are allowed for download_installer.');
+    throw new Error('Only https:// URLs (or winget_id) are allowed for download_installer.');
   }
   const parsedUrl = new URL(urlStr);
   const defaultName = path.basename(parsedUrl.pathname) || 'installer.bin';
   const destPath = args.dest_path
     ? path.resolve(String(args.dest_path))
     : path.join(os.homedir(), 'Downloads', defaultName);
-  const stallMs = Math.max(5, Number(args.stall_timeout_sec || 30)) * 1000;
-  const shouldReveal = args.reveal === true;
-  const expectedHash = args.expected_sha256
-    ? String(args.expected_sha256).trim().toLowerCase()
-    : null;
+  const stallSec = Math.max(5, Number(args.stall_timeout_sec || 30));
+  const stallMs = stallSec * 1000;
 
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const partialPath = `${destPath}.partial`;
   const startedAt = Date.now();
 
-  const controller = new AbortController();
-  let stallTimer = setTimeout(() => {
-    controller.abort(new Error(`Download stalled for ${stallMs / 1000}s with no data`));
-  }, stallMs);
-  const resetWatchdog = () => {
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => {
-      controller.abort(new Error(`Download stalled for ${stallMs / 1000}s with no data`));
-    }, stallMs);
-  };
-
+  let actualHash = null;
   let totalBytes = 0;
-  const hash = crypto.createHash('sha256');
-  let writeStream = null;
 
   try {
-    const res = await fetch(urlStr, { redirect: 'follow', signal: controller.signal });
-    if (!res.ok || !res.body) {
-      throw new Error(`HTTP ${res.status} ${res.statusText}`);
-    }
-    writeStream = fs.createWriteStream(partialPath);
-    const reader = res.body.getReader();
+    const controller = new AbortController();
+    let stallTimer = setTimeout(() => {
+      controller.abort(new Error(`Download stalled for ${stallSec}s with no data`));
+    }, stallMs);
+    const resetWatchdog = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        controller.abort(new Error(`Download stalled for ${stallSec}s with no data`));
+      }, stallMs);
+    };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      resetWatchdog();
-      const buf = Buffer.from(value);
-      totalBytes += buf.length;
-      hash.update(buf);
-      if (!writeStream.write(buf)) {
-        await new Promise((resolve, reject) => {
-          writeStream.once('drain', resolve);
-          writeStream.once('error', reject);
-        });
+    let writeStream = null;
+    try {
+      const res = await fetch(urlStr, { redirect: 'follow', signal: controller.signal });
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status} ${res.statusText}`);
       }
+      writeStream = fs.createWriteStream(partialPath);
+      const hash = crypto.createHash('sha256');
+      const reader = res.body.getReader();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetWatchdog();
+        const buf = Buffer.from(value);
+        totalBytes += buf.length;
+        hash.update(buf);
+        if (!writeStream.write(buf)) {
+          await new Promise((resolve, reject) => {
+            writeStream.once('drain', resolve);
+            writeStream.once('error', reject);
+          });
+        }
+      }
+
+      await new Promise((resolve, reject) => {
+        writeStream.end(() => resolve());
+        writeStream.once('error', reject);
+      });
+      writeStream = null;
+      clearTimeout(stallTimer);
+      actualHash = hash.digest('hex').toLowerCase();
+    } catch (fetchErr) {
+      clearTimeout(stallTimer);
+      if (writeStream) {
+        try { writeStream.destroy(); } catch {}
+      }
+      try { if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath); } catch {}
+      // Fall back to Windows curl.exe when Node fetch cannot traverse system proxy
+      await downloadUrlWithCurlFallback(urlStr, partialPath, stallSec);
+      totalBytes = fs.statSync(partialPath).size;
+      actualHash = await sha256File(partialPath);
     }
 
-    await new Promise((resolve, reject) => {
-      writeStream.end(() => resolve());
-      writeStream.once('error', reject);
-    });
-    writeStream = null;
-    clearTimeout(stallTimer);
-
-    const actualHash = hash.digest('hex').toLowerCase();
     if (expectedHash && actualHash !== expectedHash) {
       try { fs.unlinkSync(partialPath); } catch {}
       throw new Error(`SHA-256 mismatch! expected=${expectedHash} actual=${actualHash}`);
@@ -443,6 +674,11 @@ export async function downloadInstaller(args) {
       fs.unlinkSync(destPath);
     }
     fs.renameSync(partialPath, destPath);
+
+    const shaVerified = Boolean(expectedHash);
+    if (shaVerified) {
+      registerVerifiedInstaller(destPath);
+    }
 
     let revealed = false;
     if (shouldReveal) {
@@ -457,7 +693,7 @@ export async function downloadInstaller(args) {
       bytes: totalBytes,
       size_mb: Number((totalBytes / 1024 / 1024).toFixed(2)),
       sha256: actualHash,
-      sha256_verified: Boolean(expectedHash),
+      sha256_verified: shaVerified,
       elapsed_sec: elapsedSec,
       revealed,
     };
@@ -474,19 +710,13 @@ export async function downloadInstaller(args) {
             description: `${elapsedSec}s · SHA-256: ${actualHash.slice(0, 16)}…`,
             exists: true,
             size_text: sizeText,
-            sha256_verified: Boolean(expectedHash),
+            sha256_verified: shaVerified,
           },
         ],
       },
     };
   } catch (err) {
-    clearTimeout(stallTimer);
-    if (writeStream) {
-      try { writeStream.destroy(); } catch {}
-    }
-    try {
-      if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
-    } catch {}
+    try { if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath); } catch {}
     throw err;
   }
 }
@@ -595,6 +825,8 @@ export async function handleRequest(msg) {
         data = revealPathInExplorer(toolArgs.path);
       } else if (toolName === 'open_with_default_app') {
         data = openWithDefaultApp(toolArgs.path);
+      } else if (toolName === 'launch_verified_installer') {
+        data = launchVerifiedInstaller(toolArgs.path);
       } else {
         return {
           jsonrpc: '2.0',

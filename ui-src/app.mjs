@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Windows Desktop Bridge', version: '1.2.0' }, {});
+const app = new App({ name: 'Windows Desktop Bridge', version: '1.3.0' }, {});
 const root = document.getElementById('app');
 
 let currentLocale = navigator.language || 'en';
@@ -26,12 +26,15 @@ function t() {
       openBrowser: '浏览器打开',
       revealFile: '定位文件',
       openDefault: '默认程序打开',
+      installNow: '一键安装',
       locateInstaller: '资源管理器定位',
       openFolder: '打开文件夹',
       shaVerified: 'SHA-256 已校验',
       missingPath: '路径不存在',
       opening: '打开中...',
+      launching: '启动安装中...',
       opened: '已打开 ✓',
+      launched: '已拉起安装 ✓',
       failed: '打开失败',
     };
   }
@@ -45,12 +48,15 @@ function t() {
     openBrowser: 'Open in Browser',
     revealFile: 'Reveal',
     openDefault: 'Open App',
+    installNow: 'Install',
     locateInstaller: 'Locate Installer',
     openFolder: 'Open Folder',
     shaVerified: 'SHA-256 Verified',
     missingPath: 'Not Found',
     opening: 'Opening...',
+    launching: 'Launching...',
     opened: 'Opened ✓',
+    launched: 'Launched ✓',
     failed: 'Failed to open',
   };
 }
@@ -108,12 +114,29 @@ function getActionsForItem(item, labels) {
       args: { path: target },
     });
   } else if (kind === 'installer') {
-    actions.push({
-      label: labels.locateInstaller,
-      primary: true,
-      tool: 'reveal_in_explorer',
-      args: { path: target },
-    });
+    if (item.sha256_verified) {
+      actions.push({
+        label: labels.installNow,
+        primary: true,
+        tool: 'launch_verified_installer',
+        args: { path: target },
+        busyText: labels.launching,
+        doneText: labels.launched,
+      });
+      actions.push({
+        label: labels.revealFile,
+        primary: false,
+        tool: 'reveal_in_explorer',
+        args: { path: target },
+      });
+    } else {
+      actions.push({
+        label: labels.locateInstaller,
+        primary: true,
+        tool: 'reveal_in_explorer',
+        args: { path: target },
+      });
+    }
   } else {
     actions.push({
       label: labels.openFolder,
@@ -219,7 +242,7 @@ function renderPayload(payload) {
         btn.addEventListener('click', async () => {
           const orig = act.label;
           btn.disabled = true;
-          btn.textContent = labels.opening;
+          btn.textContent = act.busyText || labels.opening;
           try {
             const res = await app.callServerTool({
               name: act.tool,
@@ -232,7 +255,7 @@ function renderPayload(payload) {
               showToast(errText, true);
               return;
             }
-            btn.textContent = labels.opened;
+            btn.textContent = act.doneText || labels.opened;
             btn.classList.add('done');
             setTimeout(() => {
               btn.textContent = orig;

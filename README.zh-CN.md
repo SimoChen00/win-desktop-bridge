@@ -37,7 +37,8 @@ cd win-desktop-bridge
 | `open_in_browser` | 直接用本机真实浏览器打开本地 HTML/SVG 或 `http(s)://` 链接。 |
 | `reveal_in_explorer` | 在 Windows 资源管理器中精准高亮文件（`/select`）或打开文件夹。 |
 | `open_with_default_app` | 用系统默认程序或自定义关联程序打开非可执行文件；默认拦截 `.exe` / `.msi` / `.ps1` / `.bat` 等危险后缀。 |
-| `download_installer` | 下载官方 `https://` 安装包（30 秒断流看门狗 + SHA-256 校验），默认不自动弹窗，而是输出一张可点击定位卡片。 |
+| `download_installer` | 支持通过 `winget_id`（`winget download`，原生兼容系统代理、官方哈希校验、不弹 UAC）或 `https://` 直链（30 秒断流看门狗 + `curl.exe` 代理兜底 + SHA-256 校验）下载官方安装包，输出带「一键安装」按钮的内联卡片。 |
+| `launch_verified_installer` | **仅卡片前端可见（`visibility: ["app"]`）**——AI 模型不可见也不可调用；仅在你亲自点击经过 SHA-256 校验的安装包卡片「一键安装」按钮时，通过 Windows 桌面壳层拉起标准安装向导与 UAC 确认框。 |
 
 ## 可选：为无默认关联的扩展名配置自定义程序
 

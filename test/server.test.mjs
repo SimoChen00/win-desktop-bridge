@@ -8,6 +8,7 @@ import {
   formatBytes,
   handleRequest,
   inferKind,
+  isVerifiedInstaller,
 } from '../bin/server.mjs';
 
 test('MCP initialize declares both tools and resources capabilities', async () => {
@@ -22,11 +23,12 @@ test('MCP initialize declares both tools and resources capabilities', async () =
   assert.ok(res.result.capabilities.resources);
 });
 
-test('tools/list exposes UI metadata on card tools', async () => {
+test('tools/list exposes UI metadata and restricts launch_verified_installer to app-only', async () => {
   const res = await handleRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const toolsByName = Object.fromEntries(res.result.tools.map((t) => [t.name, t]));
   assert.equal(toolsByName.present_desktop_cards._meta.ui.resourceUri, 'ui://win-desktop-bridge/cards.html');
   assert.equal(toolsByName.download_installer._meta.ui.resourceUri, 'ui://win-desktop-bridge/cards.html');
+  assert.deepEqual(toolsByName.launch_verified_installer._meta.ui.visibility, ['app']);
   assert.ok(toolsByName.open_in_browser);
   assert.ok(toolsByName.reveal_in_explorer);
   assert.ok(toolsByName.open_with_default_app);
@@ -45,7 +47,7 @@ test('resources/list and resources/read serve self-contained MCP App HTML', asyn
   });
   const html = readRes.result.contents[0].text;
   assert.ok(html.includes('<!doctype html>'));
-  assert.ok(html.length > 1000);
+  assert.ok(html.includes('launch_verified_installer'));
 });
 
 test('open_with_default_app blocks executable extensions for UAC safety', async () => {
@@ -65,10 +67,48 @@ test('open_with_default_app blocks executable extensions for UAC safety', async 
   }
 });
 
+test('launch_verified_installer refuses unverified installers', async () => {
+  const tmpMsi = path.join(os.tmpdir(), `wdb-unverified-${Date.now()}.msi`);
+  fs.writeFileSync(tmpMsi, 'stub');
+  try {
+    const res = await handleRequest({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'launch_verified_installer', arguments: { path: tmpMsi } },
+    });
+    assert.equal(res.result.isError, true);
+    assert.match(res.result.content[0].text, /Refusing to launch unverified installer/i);
+  } finally {
+    fs.unlinkSync(tmpMsi);
+  }
+});
+
+test('buildDesktopCards only registers sha256_verified installers in allowlist', () => {
+  const verifiedMsi = path.join(os.tmpdir(), `wdb-ver-${Date.now()}.msi`);
+  const unverifiedMsi = path.join(os.tmpdir(), `wdb-unver-${Date.now()}.msi`);
+  fs.writeFileSync(verifiedMsi, 'ok');
+  fs.writeFileSync(unverifiedMsi, 'no');
+  try {
+    buildDesktopCards({
+      title: 'Installer Card',
+      items: [
+        { label: 'Verified', path_or_url: verifiedMsi, kind: 'installer', sha256_verified: true },
+        { label: 'Unverified', path_or_url: unverifiedMsi, kind: 'installer', sha256_verified: false },
+      ],
+    });
+    assert.equal(isVerifiedInstaller(verifiedMsi), true);
+    assert.equal(isVerifiedInstaller(unverifiedMsi), false);
+  } finally {
+    fs.unlinkSync(verifiedMsi);
+    fs.unlinkSync(unverifiedMsi);
+  }
+});
+
 test('download_installer rejects non-HTTPS URLs', async () => {
   const res = await handleRequest({
     jsonrpc: '2.0',
-    id: 6,
+    id: 7,
     method: 'tools/call',
     params: { name: 'download_installer', arguments: { url: 'http://example.com/setup.exe' } },
   });

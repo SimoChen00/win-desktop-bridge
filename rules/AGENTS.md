@@ -7,7 +7,7 @@
 
 2. **Avoid Windows UAC installer hangs**
    - **Never** run UAC-elevating `winget install` commands or launch `.exe`/`.msi` installers directly from a background terminal (they hang or fail with `The request is not supported`).
-   - Instead: (1) look up the official HTTPS installer URL and SHA-256 hash (e.g. `winget show --id <ID> --exact`), then (2) call `download_installer` (30s stall watchdog, SHA-256 verification, and inline clickable locate card without auto-popping) so the user can reveal and double-click the verified installer to approve UAC cleanly.
+   - Instead, call `download_installer` with `winget_id` (preferred — uses `winget download`, respects Windows system proxy, verifies official hash without UAC) or with official HTTPS `url` + `expected_sha256`. It renders an inline clickable card with a secure app-only **Install** button (invisible to the model; only user clicks trigger the Windows UAC installer).
 
 3. **Monitor long tasks by progress deltas, never blind-wait**
    - Probe networked CLIs with a fast (<10s) lightweight check before batch operations; report proxy/network blocks early.
