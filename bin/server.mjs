@@ -15,7 +15,7 @@ const MCP_APP_MIME = 'text/html;profile=mcp-app';
 
 export const SERVER_INFO = {
   name: 'win-desktop-bridge',
-  version: '1.3.0',
+  version: '1.3.1',
 };
 
 export const BLOCKED_OPEN_EXTS = new Set([
@@ -182,7 +182,7 @@ export const TOOLS = [
     },
   },
   {
-    name: 'launch_verified_installer',
+    name: 'launch_installer',
     description:
       'App-only tool invoked exclusively when the user clicks the Install button on an inline card. Launches a SHA-256 verified installer via Windows Explorer shell so Windows displays the normal UAC prompt.',
     _meta: {
@@ -825,7 +825,7 @@ export async function handleRequest(msg) {
         data = revealPathInExplorer(toolArgs.path);
       } else if (toolName === 'open_with_default_app') {
         data = openWithDefaultApp(toolArgs.path);
-      } else if (toolName === 'launch_verified_installer') {
+      } else if (toolName === 'launch_installer') {
         data = launchVerifiedInstaller(toolArgs.path);
       } else {
         return {

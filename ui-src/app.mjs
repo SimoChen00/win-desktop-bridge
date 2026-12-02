@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Windows Desktop Bridge', version: '1.3.0' }, {});
+const app = new App({ name: 'Windows Desktop Bridge', version: '1.3.1' }, {});
 const root = document.getElementById('app');
 
 let currentLocale = navigator.language || 'en';
@@ -118,7 +118,7 @@ function getActionsForItem(item, labels) {
       actions.push({
         label: labels.installNow,
         primary: true,
-        tool: 'launch_verified_installer',
+        tool: 'launch_installer',
         args: { path: target },
         busyText: labels.launching,
         doneText: labels.launched,

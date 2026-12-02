@@ -38,7 +38,7 @@ To remove it:
 | `reveal_in_explorer` | Highlights a file (`/select`) or opens a folder in Windows Explorer. |
 | `open_with_default_app` | Opens non-executable files via Windows default app or optional `custom-apps.json`. Blocks `.exe`, `.msi`, `.ps1`, `.bat`, etc. for safety. |
 | `download_installer` | Downloads an official Windows installer via `winget_id` (`winget download`, proxy-aware, hash-verified, no UAC) or `https://` URL (30s stall watchdog + `curl.exe` proxy fallback + SHA-256 check) and returns a clickable card with an app-only one-click **Install** button. |
-| `launch_verified_installer` | **App-only (`visibility: ["app"]`)** — hidden from the AI model; only invoked when the user clicks **Install** on a SHA-256 verified installer card, delegating to Windows Explorer shell for standard UAC approval. |
+| `launch_installer` | **App-only (`visibility: ["app"]`)** — hidden from the AI model; only invoked when the user clicks **Install** on a SHA-256 verified installer card, delegating to Windows Explorer shell for standard UAC approval. |
 
 ## Optional: Custom App Associations
 

@@ -1,6 +1,6 @@
 {
   "name": "win-desktop-bridge",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": false,
   "type": "module",
   "description": "Antigravity plugin and zero-dependency MCP App server for Windows: clickable inline deliverable cards, real-browser HTML launch, safe Explorer reveal, and stall-guarded SHA-256 installer downloads.",

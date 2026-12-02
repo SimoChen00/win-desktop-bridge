@@ -23,12 +23,18 @@ test('MCP initialize declares both tools and resources capabilities', async () =
   assert.ok(res.result.capabilities.resources);
 });
 
-test('tools/list exposes UI metadata and restricts launch_verified_installer to app-only', async () => {
+test('tools/list exposes UI metadata and restricts launch_installer to app-only within 64-char MCP limit', async () => {
   const res = await handleRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const toolsByName = Object.fromEntries(res.result.tools.map((t) => [t.name, t]));
+  for (const tool of res.result.tools) {
+    assert.ok(
+      `mcp_win-desktop-bridge_win-desktop-bridge_${tool.name}`.length <= 64,
+      `Tool name too long for Antigravity 64-char limit: ${tool.name}`
+    );
+  }
   assert.equal(toolsByName.present_desktop_cards._meta.ui.resourceUri, 'ui://win-desktop-bridge/cards.html');
   assert.equal(toolsByName.download_installer._meta.ui.resourceUri, 'ui://win-desktop-bridge/cards.html');
-  assert.deepEqual(toolsByName.launch_verified_installer._meta.ui.visibility, ['app']);
+  assert.deepEqual(toolsByName.launch_installer._meta.ui.visibility, ['app']);
   assert.ok(toolsByName.open_in_browser);
   assert.ok(toolsByName.reveal_in_explorer);
   assert.ok(toolsByName.open_with_default_app);
@@ -47,7 +53,7 @@ test('resources/list and resources/read serve self-contained MCP App HTML', asyn
   });
   const html = readRes.result.contents[0].text;
   assert.ok(html.includes('<!doctype html>'));
-  assert.ok(html.includes('launch_verified_installer'));
+  assert.ok(html.includes('launch_installer'));
 });
 
 test('open_with_default_app blocks executable extensions for UAC safety', async () => {
@@ -67,7 +73,7 @@ test('open_with_default_app blocks executable extensions for UAC safety', async 
   }
 });
 
-test('launch_verified_installer refuses unverified installers', async () => {
+test('launch_installer refuses unverified installers', async () => {
   const tmpMsi = path.join(os.tmpdir(), `wdb-unverified-${Date.now()}.msi`);
   fs.writeFileSync(tmpMsi, 'stub');
   try {
@@ -75,7 +81,7 @@ test('launch_verified_installer refuses unverified installers', async () => {
       jsonrpc: '2.0',
       id: 6,
       method: 'tools/call',
-      params: { name: 'launch_verified_installer', arguments: { path: tmpMsi } },
+      params: { name: 'launch_installer', arguments: { path: tmpMsi } },
     });
     assert.equal(res.result.isError, true);
     assert.match(res.result.content[0].text, /Refusing to launch unverified installer/i);
