@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "win-desktop-bridge": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/bin/server.mjs"],
+      "env": {
+        "WIN_DESKTOP_BRIDGE_DATA_DIR": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "win-desktop-bridge",
+  "version": "1.2.0",
+  "private": false,
+  "type": "module",
+  "description": "Antigravity plugin and zero-dependency MCP App server for Windows: clickable inline deliverable cards, real-browser HTML launch, safe Explorer reveal, and stall-guarded SHA-256 installer downloads.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "scripts": {
+    "build": "node ui-src/build.mjs",
+    "test": "node --test test/server.test.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "esbuild": "^0.28.0"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "mcp",
+    "mcp-app",
+    "windows",
+    "desktop-bridge"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "win-desktop-bridge",
+  "displayName": "Windows Desktop Bridge",
+  "version": "1.2.0",
+  "description": "Render inline clickable MCP App cards in chat to open generated HTML pages in a real Windows browser, reveal files or SHA-256 verified installers in Explorer without UAC hangs, and open local files on demand.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Show a clickable card for my generated HTML report and output folder",
+    "Download and verify a Windows installer with SHA-256 and show a locate card",
+    "Present quick-open cards for the files I just built"
+  ]
+}
