@@ -16,7 +16,7 @@ The shipped plugin requires **only Node.js (>= 18.17)** on `PATH`. The inline MC
 ## Quick Install (Windows)
 
 ```powershell
-git clone https://github.com/<your-username>/win-desktop-bridge.git
+git clone https://github.com/SimoChen00/win-desktop-bridge.git
 cd win-desktop-bridge
 .\install.ps1
 ```
